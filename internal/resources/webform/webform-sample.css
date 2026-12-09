@@ -639,6 +639,12 @@ textarea.grpc-response-textarea {
     color: #c00;
 }
 
+button#grpc-load-current {
+    margin: 0 0 10px 3px;
+    font-size: 96%;
+    padding: 6px 12px;
+}
+
 button#grpc-history-clear, button#grpc-history-save {
     margin-bottom: 16px;
     font-size: 96%;

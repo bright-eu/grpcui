@@ -46,6 +46,7 @@ window.initGRPCForm = function(services, svcDescs, mtdDescs, invokeURI, metadata
         $.ajax(metadataURI + "?method=" + fullMethod)
             .done(function(data) {
                 buildRequestForm(data);
+                offerLoadCurrent(service, method, data);
                 persistSelectionState();
                 callback?.();
             })
@@ -56,6 +57,130 @@ window.initGRPCForm = function(services, svcDescs, mtdDescs, invokeURI, metadata
                 }
             });
     }
+
+    /*
+     * Load current
+     *
+     * An UpdateX (or SetX) method replaces the whole message it carries, so
+     * changing one field means sending every other field unchanged. When the
+     * same service has a GetX that returns that message, a button fetches it
+     * into the form: fill in the fields GetX asks for (the ones that say which
+     * X), load, change a field, invoke.
+     */
+
+    var loadCurrentButton = $("#grpc-load-current");
+
+    // Shows the button if the method has a getter to load from.
+    function offerLoadCurrent(service, method, schema) {
+        loadCurrentButton.hide().removeData("source");
+        var match = /^(?:Update|Set)(.+)$/.exec(method);
+        var getter = match && "Get" + match[1];
+        if (!getter || schema.requestStream || !services[service].includes(getter)) {
+            return;
+        }
+        $.ajax(metadataURI + "?method=" + service + "." + getter)
+            .done(function(getterSchema) {
+                if (requestForm.data("schema") !== schema) {
+                    // another method was selected in the meantime
+                    return;
+                }
+                var source = loadCurrentSource(schema, getterSchema);
+                if (source) {
+                    source.method = service + "." + getter;
+                    loadCurrentButton.text("Load current (" + getter + ")").data("source", source).show();
+                }
+            });
+    }
+
+    // Returns how to fill the request of schema from the getter: the request
+    // field that holds the getter's response, and the request fields the getter
+    // takes as its own request. Returns null if the getter does not fit.
+    function loadCurrentSource(schema, getterSchema) {
+        if (getterSchema.requestStream || getterSchema.responseStream) {
+            return null;
+        }
+        var fields = schema.messageTypes[schema.requestType];
+        var targets = fields.filter(function(fld) {
+            return fld.isMessage && !fld.isArray && !fld.isMap && fld.type === getterSchema.responseType;
+        });
+        if (targets.length !== 1) {
+            return null;
+        }
+        var keys = [];
+        var getterFields = getterSchema.messageTypes[getterSchema.requestType];
+        for (var i = 0; i < getterFields.length; i++) {
+            var key = getterFields[i];
+            var same = fields.find(function(fld) {
+                return fld.name === key.name && fld.type === key.type && fld.isArray === key.isArray && fld.isMap === key.isMap;
+            });
+            if (isOneOf(key) || !same || same === targets[0]) {
+                return null;
+            }
+            keys.push(key.name);
+        }
+        return {target: targets[0].name, keys: keys};
+    }
+
+    function loadCurrent() {
+        var source = loadCurrentButton.data("source");
+        var schema = requestForm.data("schema");
+        var request = requestForm.data("request");
+        var getterRequest = {};
+        source.keys.forEach(function(key) {
+            if (request.hasOwnProperty(key)) {
+                getterRequest[key] = request[key];
+            }
+        });
+
+        loadCurrentButton.prop("disabled", true);
+        $.ajax(
+            {
+                type: "POST",
+                url: invokeURI + "/" + source.method,
+                contentType: "application/json",
+                data: JSON.stringify({timeout_seconds: requestTimeout(), metadata: requestMetadata(), data: [getterRequest]}),
+            })
+            .done(function(responseData) {
+                if (requestForm.data("schema") !== schema) {
+                    return;
+                }
+                if (responseData.error) {
+                    alert(source.method + " failed: " + responseData.error.name + ": " + responseData.error.message);
+                    return;
+                }
+                var response = responseData.responses && responseData.responses[0];
+                if (!response || response.isError) {
+                    alert(source.method + " returned no usable response");
+                    return;
+                }
+                var previous = requestForm.data("request");
+                var loaded = $.extend(true, {}, previous);
+                loaded[source.target] = response.message;
+                try {
+                    // like a pasted raw request: fields the response omits stay unset
+                    rebuildRequestForm(loaded, false);
+                } catch (e) {
+                    alert("Cannot load the response of " + source.method + ": " + e.message);
+                    rebuildRequestForm(previous, true);
+                }
+                updateJSONRequest(requestForm.data("request"));
+            })
+            .fail(function(failureData, status) {
+                alert("Unexpected error: " + status);
+                if (debug) {
+                    console.trace(failureData.responseText);
+                }
+            })
+            .always(function() {
+                loadCurrentButton.prop("disabled", false);
+            });
+    }
+
+    loadCurrentButton.click(function(e) {
+        if (onlyIfValid(e)) {
+            loadCurrent();
+        }
+    });
 
     function resetInvoke(enabled) {
         // Reset disables the response tab and navigates to
@@ -2228,19 +2353,16 @@ window.initGRPCForm = function(services, svcDescs, mtdDescs, invokeURI, metadata
     // finished uploading. It can even happen on a "successful" call, where the
     // server terminates the RPC but with no error, which still preempts sending
     // of any more request messages.)
-    function invoke() {
-        var service = $("#grpc-service").val();
-        var method = $("#grpc-method").val();
-
+    // Returns the request timeout from the form, in seconds, or undefined if
+    // none is set.
+    function requestTimeout() {
         var timeoutStr = $("#grpc-request-timeout input").val();
         var timeout = Number(timeoutStr);
-        timeout = (timeoutStr === "" || Number.isNaN(timeout)) ? undefined : timeout;
+        return (timeoutStr === "" || Number.isNaN(timeout)) ? undefined : timeout;
+    }
 
-        const originalData = requestForm.data("request");
-        let data = originalData;
-        if (!(originalData instanceof Array)) {
-            data = [data];
-        }
+    // Returns the request metadata from the form.
+    function requestMetadata() {
         var metadata = [];
         var rows = $("#grpc-request-metadata-form tr");
         for (var i = 0; i < rows.length; i++) {
@@ -2254,6 +2376,21 @@ window.initGRPCForm = function(services, svcDescs, mtdDescs, invokeURI, metadata
                 metadata.push({name: name, value: val });
             }
         }
+        return metadata;
+    }
+
+    function invoke() {
+        var service = $("#grpc-service").val();
+        var method = $("#grpc-method").val();
+
+        var timeout = requestTimeout();
+
+        const originalData = requestForm.data("request");
+        let data = originalData;
+        if (!(originalData instanceof Array)) {
+            data = [data];
+        }
+        var metadata = requestMetadata();
 
         // ignore subsequent clicks until this RPC finishes
         $(".grpc-invoke").prop("disabled", true);
