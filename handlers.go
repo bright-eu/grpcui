@@ -176,10 +176,12 @@ func RPCMetadataHandler(methods []*desc.MethodDescriptor, files []*desc.FileDesc
 // What if we wanted to load metadata for all methods? We should consider splitting this
 // into 2 separate types for metadata to respond with accordingly.
 type schema struct {
-	RequestType   string                  `json:"requestType"`
-	RequestStream bool                    `json:"requestStream"`
-	MessageTypes  map[string][]fieldDef   `json:"messageTypes"`
-	EnumTypes     map[string][]enumValDef `json:"enumTypes"`
+	RequestType    string                  `json:"requestType"`
+	RequestStream  bool                    `json:"requestStream"`
+	ResponseType   string                  `json:"responseType"`
+	ResponseStream bool                    `json:"responseStream"`
+	MessageTypes   map[string][]fieldDef   `json:"messageTypes"`
+	EnumTypes      map[string][]enumValDef `json:"enumTypes"`
 }
 
 type fieldDef struct {
@@ -261,10 +263,12 @@ func gatherAllMessages(msgs []*desc.MessageDescriptor, result *schema) {
 func gatherMetadataForMethod(md *desc.MethodDescriptor) (*schema, error) {
 	msg := md.GetInputType()
 	result := &schema{
-		RequestType:   msg.GetFullyQualifiedName(),
-		RequestStream: md.IsClientStreaming(),
-		MessageTypes:  map[string][]fieldDef{},
-		EnumTypes:     map[string][]enumValDef{},
+		RequestType:    msg.GetFullyQualifiedName(),
+		RequestStream:  md.IsClientStreaming(),
+		ResponseType:   md.GetOutputType().GetFullyQualifiedName(),
+		ResponseStream: md.IsServerStreaming(),
+		MessageTypes:   map[string][]fieldDef{},
+		EnumTypes:      map[string][]enumValDef{},
 	}
 
 	result.visitMessage(msg)

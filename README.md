@@ -189,6 +189,12 @@ where a date picker is shown:
   <img alt="web UI request stream" width="640" src="doc-images/timestamp.png">
 </p>
 
+### Load Current
+
+An `UpdateX` or `SetX` method usually replaces the whole message it carries, so changing one field means sending every other field unchanged. When the same service has a `GetX` method that returns that message, a "Load current (GetX)" button appears above the request form. Fill in the fields `GetX` asks for (the ones that say which X), press the button, and the form is filled with the response of `GetX`. Change what you need and invoke.
+
+The button appears only when the request of the update method has every field of the `GetX` request, with the same name and type, and exactly one field of the `GetX` response type. It sends the same metadata and timeout as an invocation. The update is still a full replace on the server: a change someone else makes between loading and invoking is overwritten.
+
 ### Raw Request JSON
 The second tab lets you view the JSON representation of the request data you have defined on the
 first tab. You can also directly edit the JSON data -- including pasting in an entire JSON message.
